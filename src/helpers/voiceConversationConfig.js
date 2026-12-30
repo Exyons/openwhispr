@@ -104,11 +104,11 @@ function resolveCallRecognizer(
     return {
       engine: "parakeet",
       model: parakeet.id,
-      // Cohere v1 starts its server for one language; Cohere v2 supports auto but
-      // benefits from the explicit language prompt when a fixed language is selected.
+      // Cohere v1 starts its server for one language; Cohere v2 and TinyASR detect it on
+      // auto, but do better told the language when a fixed one is selected.
       language:
         parakeet.modelType === "cohere-transcribe" ||
-        (parakeet.modelType === "cohere-transcribe-v2" && language !== "auto")
+        (["cohere-transcribe-v2", "tinyasr"].includes(parakeet.modelType) && language !== "auto")
           ? language
           : undefined,
     };

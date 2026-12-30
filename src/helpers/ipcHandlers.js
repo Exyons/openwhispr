@@ -1410,6 +1410,13 @@ class IPCHandlers {
           this.parakeetManager.serverManager.cohereOnnxServer.starting?.modelName,
       ],
       [
+        "transcription",
+        this.parakeetManager.serverManager.tinyAsrServer,
+        () =>
+          this.parakeetManager.serverManager.tinyAsrServer.modelName ||
+          this.parakeetManager.serverManager.tinyAsrServer.starting?.modelName,
+      ],
+      [
         "llm",
         localLlmManager.serverManager,
         () =>
@@ -9414,6 +9421,7 @@ class IPCHandlers {
       const keepResident = prefs.keepLocalModelLoaded === true;
       modelManager.serverManager.setKeepResident(keepResident);
       this.parakeetManager?.serverManager?.cohereOnnxServer?.setKeepResident?.(keepResident);
+      this.parakeetManager?.serverManager?.tinyAsrServer?.setKeepResident?.(keepResident);
       const unloadWhisperWhenIdle = prefs.unloadTranscriptionModelWhenIdle === true;
       this.whisperManager?.serverManager?.setUnloadWhenIdle?.(unloadWhisperWhenIdle);
       if (unloadWhisperWhenIdle) {

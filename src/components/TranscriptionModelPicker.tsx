@@ -568,6 +568,7 @@ const COMPATIBLE_PROVIDER_PRIORITY: readonly string[] = [
   "nvidia",
   "whisper",
   "cohere",
+  "telegram",
 ];
 const MAX_COMPATIBLE_PROVIDER_SUGGESTIONS = 2;
 
@@ -1964,7 +1965,10 @@ export default function TranscriptionModelPicker({
           if (!isLocalModelAllowedByPolicy(policyState, "transcription", id)) return false;
           if (info.modelType === "cohere-transcribe-v2") {
             if (parakeetCapability?.cohereOnnxSupported === false) return false;
-          } else if (parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false) {
+          } else if (
+            info.modelType !== "tinyasr" &&
+            parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false
+          ) {
             return false;
           }
           const supported = getSherpaSupportedLanguages(info, preferredLanguage);
@@ -2175,6 +2179,10 @@ export default function TranscriptionModelPicker({
           : [];
         return { model, modelId, info, policyBlocked, unavailable, unsupported };
       });
+    // TinyASR has one small pack per language group, so the ones that fit come first.
+    if (internalLocalProvider === "telegram") {
+      rows.sort((a, b) => Number(a.unsupported.length > 0) - Number(b.unsupported.length > 0));
+    }
 
     const availableRows = rows.filter((row) => !row.policyBlocked && !row.unavailable);
     const unsupportedKey = (codes: readonly string[]) =>

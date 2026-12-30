@@ -95,9 +95,9 @@ function findLanguageBanners(container) {
   return [...container.querySelectorAll('[role="status"]:not(.sr-only)')];
 }
 
-test("Whisper shows one tab banner with no provider buttons when no local model supports Odia, and hides Recommended", async (t) => {
+test("Whisper shows one tab banner with no provider buttons when no local model supports Bodo, and hides Recommended", async (t) => {
   const { container } = await mountPicker(t, {
-    settings: { preferredLanguage: "or", spokenLanguages: [] },
+    settings: { preferredLanguage: "brx", spokenLanguages: [] },
     electronAPI: {
       listWhisperModels: async () => ({
         success: true,
@@ -112,13 +112,47 @@ test("Whisper shows one tab banner with no provider buttons when no local model 
 
   const banners = findLanguageBanners(container);
   assert.equal(banners.length, 1);
-  assert.equal(banners[0].textContent, "No local models support Odia.");
+  assert.equal(banners[0].textContent, "No local models support Bodo.");
   assert.equal(banners[0].querySelectorAll("button").length, 0);
 
   const base = findCard(container, "Base");
   assert.equal(base.button.getAttribute("aria-describedby"), null);
   assert.equal(base.card.textContent.includes("Recommended"), false);
   assert.equal(base.card.textContent.includes("Doesn't support"), false);
+});
+
+test("the Telegram tab offers TinyASR packs, the ones for the dictation language first", async (t) => {
+  const picked = [];
+  const { container } = await mountPicker(t, {
+    settings: { preferredLanguage: "de", spokenLanguages: [] },
+    pickerProps: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "tinyasr-en-ru-uk",
+      onLocalModelSelect: (...args) => picked.push(args),
+    },
+    electronAPI: {
+      listParakeetModels: async () => ({
+        success: true,
+        models: [
+          { model: "parakeet-tdt-0.6b-v3", downloaded: true },
+          { model: "tinyasr-en-ru-uk", downloaded: true },
+          { model: "tinyasr-fr-de", downloaded: true },
+        ],
+      }),
+    },
+  });
+
+  const names = [...container.querySelectorAll("button[aria-label^='TinyASR']")].map((button) =>
+    button.getAttribute("aria-label")
+  );
+  assert.deepEqual(names, ["TinyASR FR · DE", "TinyASR EN · RU · UK"]);
+  assert.match(
+    findCard(container, "TinyASR EN · RU · UK").card.textContent,
+    /Doesn't support German/
+  );
+
+  await React.act(async () => findCard(container, "TinyASR FR · DE").button.click());
+  assert.deepEqual(picked.at(-1), ["tinyasr-fr-de", "nvidia"]);
 });
 
 test("banner ranks compatible providers as OpenWhispr -> Oruk -> NVIDIA -> OpenAI -> Cohere and caps at 2 buttons", async (t) => {
@@ -208,7 +242,7 @@ test("banner omits offline-only providers (including models omitting runtime) wh
   assert.ok(banner);
   assert.deepEqual(
     [...banner.querySelectorAll("button")].map((b) => b.textContent),
-    ["Try OpenAI"]
+    ["Try OpenAI", "Try Telegram"]
   );
 });
 
@@ -236,7 +270,7 @@ test("banner omits Cohere for Simplified Chinese when cohereOnnxSupported is fal
   assert.ok(banner);
   assert.deepEqual(
     [...banner.querySelectorAll("button")].map((b) => b.textContent),
-    ["Try OpenAI"]
+    ["Try OpenAI", "Try Telegram"]
   );
 });
 

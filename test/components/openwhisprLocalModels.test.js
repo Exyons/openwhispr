@@ -42,7 +42,7 @@ test("OpenWhispr leads local speech organizations and uses the full-color deskto
 
   assert.deepEqual(
     LOCAL_ASR_ORGANIZATIONS.map((org) => org.id),
-    ["openwhispr", "oruk", "whisper", "nvidia", "cohere"]
+    ["openwhispr", "oruk", "whisper", "nvidia", "cohere", "telegram"]
   );
   assert.equal(LOCAL_ASR_ORGANIZATIONS[0].name, "OpenWhispr");
   assert.equal(usesParakeetManager("openwhispr"), true);

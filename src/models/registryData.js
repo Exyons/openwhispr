@@ -1,5 +1,6 @@
 import bundledCatalog from "./modelRegistryData.json" with { type: "json" };
 import { withAppTranscriptionProviders } from "./appTranscriptionProviders.js";
+import { TINYASR_MODELS } from "./tinyAsrModels.js";
 
 // The catalog this build ships. Main's registry loader starts from it too.
 const bundled = withAppTranscriptionProviders(bundledCatalog);
@@ -50,6 +51,9 @@ function splitRetired(catalog) {
         delete visible[section][id];
       }
   }
+  // Engines the app carries outside the published catalog, whichever catalog applies.
+  if (Object.hasOwn(visible, "parakeetModels"))
+    visible.parakeetModels = { ...visible.parakeetModels, ...structuredClone(TINYASR_MODELS) };
   return { visible, retired };
 }
 
