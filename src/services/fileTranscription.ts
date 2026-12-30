@@ -17,7 +17,7 @@ import {
   getManagedTranscriptionResolution,
   isManagedTranscriptionActive,
 } from "./managedTranscription";
-import { getTranscriptionProviders } from "../models/ModelRegistry";
+import { getParakeetModelInfo, getTranscriptionProviders } from "../models/ModelRegistry";
 import type { LocalTranscriptionProvider } from "../types/electron";
 import type { SarvamMode } from "../utils/sarvam.js";
 import {
@@ -227,9 +227,13 @@ export async function transcribeFile(
           : provider === "cohere"
             ? cfg.cohereModel
             : cfg.whisperModel,
-      // Only Cohere consumes it (no auto-detect); passing it to whisper would
-      // override its auto language detection.
-      ...(provider === "cohere" && cfg.language ? { language: cfg.language } : {}),
+      // Only Cohere (no auto-detect) and TinyASR (one language per run) consume it;
+      // passing it to whisper would override its auto language detection.
+      ...(cfg.language &&
+      (provider === "cohere" ||
+        (provider === "nvidia" && getParakeetModelInfo(cfg.parakeetModel)?.modelType === "tinyasr"))
+        ? { language: cfg.language }
+        : {}),
       requestId: opts.requestId,
       purpose: opts.purpose,
     });

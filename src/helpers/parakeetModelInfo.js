@@ -3,6 +3,7 @@ const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
 
 const { files: qwenFiles } = require("./qwen3AsrBundle");
 const { files: cohereV2Files } = require("./cohereOnnxBundle");
+const { files: tinyAsrFiles } = require("./tinyAsrBundle");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -48,6 +49,7 @@ function getRequiredModelFiles(modelName) {
   const modelType = getModelType(modelName);
   if (modelType === "qwen3-asr") return qwenFiles;
   if (modelType === "cohere-transcribe-v2") return cohereV2Files;
+  if (modelType === "tinyasr") return tinyAsrFiles;
   return modelType === "cohere-transcribe" ? COHERE_TRANSCRIBE_MODEL_FILES : TRANSDUCER_MODEL_FILES;
 }
 

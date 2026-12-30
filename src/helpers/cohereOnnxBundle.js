@@ -233,4 +233,6 @@ module.exports = {
   discardStaging,
   stagedBytes,
   stagingPath,
+  keptFileIsValid,
+  publish,
 };

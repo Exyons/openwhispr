@@ -55,6 +55,7 @@ const {
 } = require("./parakeetModelInfo");
 const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
 const cohereOnnxBundle = require("./cohereOnnxBundle");
+const tinyAsrBundle = require("./tinyAsrBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -134,7 +135,7 @@ class ParakeetManager {
   _getModelWeightsSize(modelDir) {
     const name = path.basename(modelDir);
     const modelType = getModelType(name);
-    if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
+    if (["qwen3-asr", "cohere-transcribe-v2", "tinyasr"].includes(modelType)) {
       return getRequiredModelFiles(name).reduce(
         (bytes, file) =>
           bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
@@ -583,7 +584,7 @@ class ParakeetManager {
       const alreadyStaged =
         modelType === "qwen3-asr"
           ? await stagedBytes(modelPath)
-          : modelType === "cohere-transcribe-v2"
+          : modelType === "cohere-transcribe-v2" || modelType === "tinyasr"
             ? await cohereOnnxBundle.stagedBytes(modelPath)
             : 0;
       const requiredSpace = Math.max(
@@ -615,9 +616,12 @@ class ParakeetManager {
         }
       };
       let archiveReady = false;
-      if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
-        const bundleInstaller =
-          modelType === "cohere-transcribe-v2" ? cohereOnnxBundle.installBundle : installBundle;
+      const bundleInstaller = {
+        "qwen3-asr": installBundle,
+        "cohere-transcribe-v2": cohereOnnxBundle.installBundle,
+        tinyasr: tinyAsrBundle.installBundle,
+      }[modelType];
+      if (bundleInstaller) {
         await bundleInstaller(modelConfig, modelPath, {
           download: downloadFile,
           signal,
@@ -757,7 +761,7 @@ class ParakeetManager {
         await fsPromises.unlink(archivePath).catch(() => {});
         if (modelType === "qwen3-asr") {
           await discardStaging(modelPath).catch(() => {});
-        } else if (modelType === "cohere-transcribe-v2") {
+        } else if (modelType === "cohere-transcribe-v2" || modelType === "tinyasr") {
           await cohereOnnxBundle.discardStaging(modelPath).catch(() => {});
         }
         throw Object.assign(new Error("Download interrupted by user"), {
@@ -1347,6 +1351,7 @@ class ParakeetManager {
     const modelPath = this.getModelPath(modelName);
     for (const server of [
       this.serverManager?.cohereOnnxServer,
+      this.serverManager?.tinyAsrServer,
       this.serverManager?.wsServer,
       this.serverManager?.coreMlServer,
     ]) {

@@ -28,6 +28,7 @@ import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
 // The square ZM mark rather than the wordmark, which is too wide to read in a
 // square icon slot. PNG because the mark is raster art.
 import zoomScribeIcon from "@/assets/icons/providers/zoom.png";
+import telegramIcon from "@/assets/icons/apps/telegram.svg";
 import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
@@ -59,6 +60,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   assemblyai: assemblyaiIcon,
   zoom: zoomScribeIcon,
   elevenlabs: elevenlabsIcon,
+  telegram: telegramIcon,
 };
 
 export function getProviderIcon(provider: string): string | undefined {

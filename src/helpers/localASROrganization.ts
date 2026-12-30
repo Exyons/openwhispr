@@ -8,6 +8,7 @@ export const LOCAL_ASR_ORGANIZATIONS = [
   { id: "whisper", name: "OpenAI" },
   { id: "nvidia", name: "NVIDIA" },
   { id: "cohere", name: "Cohere" },
+  { id: "telegram", name: "Telegram" },
 ];
 
 export function getASRModelOrganization(modelId: string): string {
@@ -30,6 +31,7 @@ export function usesParakeetManager(organizationId: string): boolean {
     organizationId === "openwhispr" ||
     organizationId === "oruk" ||
     organizationId === "nvidia" ||
-    organizationId === "cohere"
+    organizationId === "cohere" ||
+    organizationId === "telegram"
   );
 }

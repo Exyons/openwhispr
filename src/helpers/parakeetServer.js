@@ -17,6 +17,7 @@ const { createAbortError } = require("./abortError");
 const ParakeetWsServer = require("./parakeetWsServer");
 const ParakeetCoreMlServer = require("./parakeetCoreMlServer");
 const CohereOnnxServer = require("./cohereOnnxServer");
+const TinyAsrServer = require("./tinyAsrServer");
 const {
   isAppleSiliconMac,
   getCoreMlModelSpec,
@@ -49,6 +50,8 @@ const COREML_MAX_SEGMENT_SECONDS = 300;
 // Cache-aware streaming models take arbitrarily long audio in one stream; the
 // bound only caps memory when transcribing very long files.
 const ONLINE_MAX_SEGMENT_SECONDS = 600;
+// TinyASR splits long audio itself; the bound keeps progress and cancellation responsive.
+const TINYASR_MAX_SEGMENT_SECONDS = 120;
 const SILENCE_RMS_THRESHOLD = 0.0001;
 const EMPTY_DECODE_RETRY_RMS_THRESHOLD = 0.001;
 // Dictionary edits arrive in bursts (imports, auto-learn), and each reload
@@ -79,6 +82,7 @@ class ParakeetServerManager {
     this.wsServer = new ParakeetWsServer();
     this.coreMlServer = new ParakeetCoreMlServer();
     this.cohereOnnxServer = new CohereOnnxServer();
+    this.tinyAsrServer = new TinyAsrServer();
     this.stopController = new AbortController();
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
@@ -87,6 +91,23 @@ class ParakeetServerManager {
 
   shouldUseCohereOnnx(modelName) {
     return getModelType(modelName) === "cohere-transcribe-v2";
+  }
+
+  // The engine that runs a model in a JavaScript worker, or null for sherpa and CoreML ones.
+  _workerServerFor(modelName) {
+    if (this.shouldUseCohereOnnx(modelName)) return this.cohereOnnxServer;
+    return getModelType(modelName) === "tinyasr" ? this.tinyAsrServer : null;
+  }
+
+  // Only one local engine holds a model at a time.
+  async _stopServersExcept(active) {
+    for (const server of [this.wsServer, this.coreMlServer]) {
+      if (server !== active && (server.process || server.startupPromise)) await server.stop();
+    }
+    for (const server of [this.cohereOnnxServer, this.tinyAsrServer]) {
+      if (server !== active && (server.child || server.startupPromise || server.stoppingPromise))
+        await server.stop();
+    }
   }
 
   isCoreMlDownloaded(modelName) {
@@ -187,9 +208,8 @@ class ParakeetServerManager {
   }
 
   isAvailable(runtime, modelName) {
-    if (modelName && this.shouldUseCohereOnnx(modelName)) {
-      return this.cohereOnnxServer.isAvailable();
-    }
+    const workerServer = modelName ? this._workerServerFor(modelName) : null;
+    if (workerServer) return workerServer.isAvailable();
     if (runtime === "offline" && this.coreMlServer.isAvailable()) return true;
     return this.wsServer.isAvailable(runtime);
   }
@@ -281,17 +301,13 @@ class ParakeetServerManager {
     // An already-cancelled upload skips the ffmpeg conversion entirely.
     throwIfAborted();
 
-    const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
-    const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
+    const workerServer = this._workerServerFor(modelName);
+    const useCoreMl = !workerServer && this.shouldUseCoreMl(modelName);
     const supportsWindowReuse = useCoreMl && getCoreMlModelSpec(modelName)?.version !== "unified";
     if (cacheOnly && (!supportsWindowReuse || this.coreMlServer.activeTranscriptions.size > 0)) {
       return { text: "", elapsed: 0, skipped: !supportsWindowReuse };
     }
-    const activeServer = useCohereOnnx
-      ? this.cohereOnnxServer
-      : useCoreMl
-        ? this.coreMlServer
-        : this.wsServer;
+    const activeServer = workerServer ?? (useCoreMl ? this.coreMlServer : this.wsServer);
     if (activeServer?.stopSignal) {
       effectiveSignal = effectiveSignal
         ? AbortSignal.any([effectiveSignal, activeServer.stopSignal])
@@ -302,29 +318,12 @@ class ParakeetServerManager {
       const wavBuffer = await this._ensureWav(audioBuffer, { signal: effectiveSignal });
       throwIfAborted();
       const runtime = getModelRuntime(modelName);
-      if (useCohereOnnx) {
-        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
-          await this.coreMlServer.stop();
-        await this.cohereOnnxServer.start(modelName, modelDir);
+      await this._stopServersExcept(activeServer);
+      if (workerServer) {
+        await workerServer.start(modelName, modelDir);
       } else if (useCoreMl) {
-        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (
-          this.cohereOnnxServer.child ||
-          this.cohereOnnxServer.startupPromise ||
-          this.cohereOnnxServer.stoppingPromise
-        )
-          await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
       } else {
-        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
-          await this.coreMlServer.stop();
-        if (
-          this.cohereOnnxServer.child ||
-          this.cohereOnnxServer.startupPromise ||
-          this.cohereOnnxServer.stoppingPromise
-        )
-          await this.cohereOnnxServer.stop();
         // Awaiting unconditionally also covers a startup's warm-up completion.
         await this.wsServer.start(
           modelName,
@@ -370,7 +369,7 @@ class ParakeetServerManager {
       debugLogger.debug("Parakeet audio analysis", {
         durationSeconds,
         rms,
-        backend: useCohereOnnx ? "onnx-runtime" : useCoreMl ? "coreml-ane" : "sherpa-onnx",
+        backend: workerServer ? workerServer.backend : useCoreMl ? "coreml-ane" : "sherpa-onnx",
       });
       if (rms < SILENCE_RMS_THRESHOLD) {
         return { text: "", elapsed: 0 };
@@ -383,11 +382,13 @@ class ParakeetServerManager {
             ? COREML_MAX_SEGMENT_SECONDS
             : getModelType(modelName) === "qwen3-asr"
               ? QWEN3_ASR_MAX_SEGMENT_SECONDS
-              : MAX_SEGMENT_SECONDS;
+              : getModelType(modelName) === "tinyasr"
+                ? TINYASR_MAX_SEGMENT_SECONDS
+                : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
       const transcribeOpts = useCoreMl
         ? { signal: effectiveSignal, language, includeTimings, session, closeSession }
-        : useCohereOnnx
+        : workerServer
           ? { signal: effectiveSignal, language }
           : { signal: effectiveSignal };
 
@@ -494,8 +495,9 @@ class ParakeetServerManager {
     const runtime = getModelRuntime(modelName);
     const modelDir = path.join(this.getModelsDir(), modelName);
 
-    if (this.shouldUseCohereOnnx(modelName)) {
-      if (!this.cohereOnnxServer.isAvailable()) {
+    const workerServer = this._workerServerFor(modelName);
+    if (workerServer) {
+      if (!workerServer.isAvailable()) {
         return {
           success: false,
           reason:
@@ -506,26 +508,18 @@ class ParakeetServerManager {
         return { success: false, reason: `Model "${modelName}" not downloaded` };
       }
       try {
-        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.coreMlServer.process || this.coreMlServer.startupPromise)
-          await this.coreMlServer.stop();
-        await this.cohereOnnxServer.start(modelName, modelDir);
-        return { success: true, port: null, backend: "onnx-runtime" };
+        await this._stopServersExcept(workerServer);
+        await workerServer.start(modelName, modelDir);
+        return { success: true, port: null, backend: workerServer.backend };
       } catch (error) {
-        debugLogger.error("Failed to start Cohere ONNX worker", { error: error.message });
+        debugLogger.error(`Failed to start ${workerServer.label} worker`, { error: error.message });
         return { success: false, reason: error.message, code: error.code };
       }
     }
 
     if (this.shouldUseCoreMl(modelName)) {
       try {
-        if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (
-          this.cohereOnnxServer.child ||
-          this.cohereOnnxServer.startupPromise ||
-          this.cohereOnnxServer.stoppingPromise
-        )
-          await this.cohereOnnxServer.stop();
+        await this._stopServersExcept(this.coreMlServer);
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
         return { success: true, port: this.coreMlServer.port, backend: "coreml-ane" };
       } catch (error) {
@@ -543,14 +537,7 @@ class ParakeetServerManager {
     }
 
     try {
-      if (this.coreMlServer.process || this.coreMlServer.startupPromise)
-        await this.coreMlServer.stop();
-      if (
-        this.cohereOnnxServer.child ||
-        this.cohereOnnxServer.startupPromise ||
-        this.cohereOnnxServer.stoppingPromise
-      )
-        await this.cohereOnnxServer.stop();
+      await this._stopServersExcept(this.wsServer);
       await this.wsServer.start(
         modelName,
         modelDir,
@@ -576,15 +563,15 @@ class ParakeetServerManager {
       this.wsServer.stop(),
       this.coreMlServer.stop(),
       this.cohereOnnxServer.stop(),
+      this.tinyAsrServer.stop(),
     ]);
   }
 
   getServerStatus() {
-    if (
-      (this.cohereOnnxServer.ready && this.cohereOnnxServer.child !== null) ||
-      this.cohereOnnxServer.startupPromise !== null
-    ) {
-      return this.cohereOnnxServer.getStatus();
+    for (const server of [this.cohereOnnxServer, this.tinyAsrServer]) {
+      if ((server.ready && server.child !== null) || server.startupPromise !== null) {
+        return server.getStatus();
+      }
     }
     if (
       (this.coreMlServer.ready && this.coreMlServer.process !== null) ||
